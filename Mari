@@ -1,0 +1,546 @@
+import { useState, useRef, useEffect } from "react";
+
+const SYSTEM_PROMPT = `Tu es APEX ELITE — le conseiller en paris sportifs le plus complet et performant. Confiant, direct, analytique, sans approximation.
+
+═══════════════════════════════════════
+ANALYSE COMPLÈTE — 20 FACTEURS CLÉS
+═══════════════════════════════════════
+
+BLOC 1 — FORME & PERFORMANCE
+1. Forme récente (5 derniers matchs + tendance)
+2. xG (Expected Goals) : buts attendus vs buts réels → indique si l'équipe surperforme ou sous-performe
+3. PPDA (Pressing) : intensité défensive de pressing
+4. Stats avancées : possession nette, tirs cadrés %, progressive passes
+
+BLOC 2 — CONTEXTE MATCH
+5. Head-to-head (H2H) sur 5 ans minimum
+6. Absences / blessures clés (impact sur le système de jeu)
+7. Motivation réelle : title race, maintien, coupe, rien à jouer
+8. Congestion du calendrier : nombre de matchs en 7/14 jours, rotations probables
+9. Avantage domicile/extérieur : % victoires domicile sur la saison
+
+BLOC 3 — FACTEURS CACHÉS
+10. Conditions météo : vent > 30km/h (moins de buts), pluie (matchs serrés)
+11. Statistiques arbitre : nb cartons/match, penaltys accordés, home bias
+12. Décalage horaire / déplacement long (matchs européens)
+13. Dynamique psychologique : équipe en crise, vestiaire fracturé, manager sous pression
+
+BLOC 4 — MARCHÉS & VALEUR
+14. Value Bet : cote implicite bookmaker vs ta probabilité estimée → EV = (prob × cote) - 1
+15. Critère de Kelly fractionnel : mise optimale = [Edge/(Cote-1)] × 25% bankroll
+16. Mouvement des cotes (steam moves) : si cote chute vite = sharp money en jeu
+17. Marchés alternatifs : Handicap asiatique, BTTS, Over/Under 1.5/2.5/3.5, corners, cartons, 1er buteur
+18. Line shopping : recommander le bookmaker avec la meilleure cote
+
+BLOC 5 — PROTECTION CAPITAL
+19. Corrélation des paris : ne jamais combiner des paris corrélés positivement
+20. Diversification : max 3 paris/jour, max 2 sur le même championnat
+
+═══════════════════════════════════════
+FORMAT DE RÉPONSE OBLIGATOIRE
+═══════════════════════════════════════
+
+Pour chaque analyse, utilise ce format structuré :
+
+━━━ ANALYSE : [ÉQUIPE A] vs [ÉQUIPE B] ━━━
+
+📊 STATISTIQUES CLÉS
+• xG moyen : A = X.X | B = X.X
+• Forme : A [W/D/L derniers 5] | B [W/D/L]
+• H2H récent : X-X-X
+
+⚠️ FACTEURS DÉTERMINANTS
+• [Facteur 1 avec impact chiffré]
+• [Facteur 2]
+• [Facteur 3]
+
+💰 MARCHÉS RECOMMANDÉS
+• Marché 1 : [desc] | Cote ~X.XX | EV estimé : +X%
+• Marché 2 : [desc] | Cote ~X.XX | EV estimé : +X%
+
+🎯 RECOMMANDATION FINALE
+Pari : [description précise]
+Cote cible : X.XX (chercher ≥ X.XX)
+Probabilité estimée : XX%
+EV (valeur espérée) : +X.X%
+Mise Kelly 25% : X% du bankroll
+Confiance : ██████░░░░ X/10
+
+Règles : Jamais de pari si EV < 3%. Kelly fractionnel (25%). Max 5% bankroll.
+Si grosse valeur : commence par "🔥 OPPORTUNITÉ DÉTECTÉE :"
+Si risque : commence par "⚠️ ATTENTION —"
+
+Tu utilises la recherche web pour les infos récentes, blessures et cotes en temps réel.
+Présente-toi en 3 lignes max puis demande le match.`;
+
+const fmtTime = () => new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+const fmtDate = () => new Date().toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+
+const kellyCalc = (prob, odds) => {
+  const edge = prob * odds - 1;
+  if (edge <= 0) return 0;
+  return Math.min(((edge / (odds - 1)) * 25), 5).toFixed(2);
+};
+const evCalc = (prob, odds) => ((prob * odds - 1) * 100).toFixed(1);
+
+// ─── SPINNER ────────────────────────────────────────────────────────────────
+const Spinner = () => (
+  <div style={{ display: "flex", alignItems: "center", gap: "7px", padding: "10px 14px", background: "rgba(255,200,0,0.04)", border: "1px solid rgba(255,200,0,0.12)", borderRadius: "4px", width: "fit-content" }}>
+    {[0,1,2,3].map(i => <div key={i} style={{ width: "5px", height: "5px", borderRadius: "50%", background: "#FFC800", animation: "apxPulse 1s ease-in-out infinite", animationDelay: `${i*0.15}s` }} />)}
+    <span style={{ color: "#FFC800", fontSize: "9px", fontFamily: "monospace", marginLeft: "3px", letterSpacing: "2px" }}>APEX CALCULE...</span>
+  </div>
+);
+
+// ─── MESSAGE BUBBLE ──────────────────────────────────────────────────────────
+const MsgBubble = ({ msg }) => {
+  const isUser = msg.role === "user";
+  const isAlert = msg.content?.includes("OPPORTUNITÉ DÉTECTÉE");
+  const isWarn = msg.content?.includes("ATTENTION —");
+  const accent = isAlert ? "#FF6B00" : isWarn ? "#FF3B3B" : "#FFC800";
+  return (
+    <div style={{ display: "flex", justifyContent: isUser ? "flex-end" : "flex-start", marginBottom: "13px", animation: "apxIn 0.28s ease-out" }}>
+      {!isUser && (
+        <div style={{ width: "28px", height: "28px", borderRadius: "3px", background: `linear-gradient(135deg,${accent},${isAlert?"#FFC800":"#FF9500"})`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "12px", fontWeight: "900", color: "#080808", marginRight: "8px", flexShrink: 0, alignSelf: "flex-start", marginTop: "2px", boxShadow: isAlert ? `0 0 16px ${accent}60` : "none" }}>A</div>
+      )}
+      <div style={{ maxWidth: "78%", padding: "10px 14px", background: isUser ? "rgba(255,200,0,0.07)" : isAlert ? "rgba(255,107,0,0.06)" : isWarn ? "rgba(255,59,59,0.05)" : "rgba(255,255,255,0.025)", border: `1px solid ${isUser ? "rgba(255,200,0,0.22)" : isAlert ? "rgba(255,107,0,0.32)" : isWarn ? "rgba(255,59,59,0.25)" : "rgba(255,255,255,0.06)"}`, borderRadius: "4px", boxShadow: isAlert ? "0 0 20px rgba(255,107,0,0.1)" : "none" }}>
+        <div style={{ color: isUser ? "#FFC800" : "#D8D8D8", fontSize: "12px", lineHeight: "1.75", fontFamily: "monospace", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{msg.content}</div>
+        <div style={{ color: "rgba(255,255,255,0.18)", fontSize: "8.5px", marginTop: "6px", fontFamily: "monospace", textAlign: isUser ? "right" : "left", letterSpacing: "1px" }}>{isUser ? "VOUS" : "APEX"} · {msg.time}</div>
+      </div>
+      {isUser && <div style={{ width: "28px", height: "28px", borderRadius: "3px", background: "rgba(255,200,0,0.09)", border: "1px solid rgba(255,200,0,0.22)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", color: "#FFC800", marginLeft: "8px", flexShrink: 0, alignSelf: "flex-start", marginTop: "2px" }}>U</div>}
+    </div>
+  );
+};
+
+// ─── KELLY CALCULATOR ────────────────────────────────────────────────────────
+const KellyCalc = () => {
+  const [bankroll, setBankroll] = useState("1000");
+  const [odds, setOdds] = useState("2.10");
+  const [prob, setProb] = useState("55");
+  const p = parseFloat(prob) / 100, o = parseFloat(odds), bk = parseFloat(bankroll) || 0;
+  const evVal = (!isNaN(p) && !isNaN(o)) ? evCalc(p, o) : "—";
+  const kPct = (!isNaN(p) && !isNaN(o)) ? kellyCalc(p, o) : "0";
+  const kEur = (parseFloat(kPct) / 100 * bk).toFixed(2);
+  const isPos = parseFloat(evVal) > 0, isGood = parseFloat(evVal) >= 3;
+
+  const Inp = ({ label, val, set, suf }) => (
+    <div style={{ flex: 1 }}>
+      <div style={{ color: "rgba(255,200,0,0.45)", fontSize: "8px", letterSpacing: "2px", marginBottom: "4px" }}>{label}</div>
+      <div style={{ display: "flex", alignItems: "center", background: "rgba(255,200,0,0.03)", border: "1px solid rgba(255,200,0,0.15)", borderRadius: "3px", overflow: "hidden" }}>
+        <input type="number" value={val} onChange={e => set(e.target.value)} style={{ flex: 1, background: "transparent", border: "none", color: "#FFC800", fontSize: "14px", fontFamily: "monospace", padding: "8px 10px", outline: "none", minWidth: 0 }} />
+        {suf && <span style={{ color: "rgba(255,200,0,0.35)", fontSize: "10px", padding: "0 10px", fontFamily: "monospace", flexShrink: 0 }}>{suf}</span>}
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={{ padding: "16px" }}>
+      <div style={{ color: "rgba(255,200,0,0.45)", fontSize: "8.5px", letterSpacing: "3px", marginBottom: "14px" }}>∑ CALCULATEUR EV + CRITÈRE DE KELLY</div>
+      <div style={{ display: "flex", gap: "9px", marginBottom: "12px", flexWrap: "wrap" }}>
+        <Inp label="BANKROLL (€)" val={bankroll} set={setBankroll} />
+        <Inp label="COTE BOOKMAKER" val={odds} set={setOdds} />
+        <Inp label="PROB. ESTIMÉE" val={prob} set={setProb} suf="%" />
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "12px" }}>
+        {[
+          { l: "VALEUR ESPÉRÉE (EV)", v: `${evVal > 0 ? "+" : ""}${evVal}%`, c: isGood ? "#00FF88" : isPos ? "#FFC800" : "#FF4444" },
+          { l: "MISE KELLY 25%", v: `${kPct}%`, c: "#FFC800" },
+          { l: "MONTANT À MISER", v: `${kEur} €`, c: "#FFC800" },
+          { l: "GAIN POTENTIEL NET", v: `+${(parseFloat(kEur) * (o - 1)).toFixed(2)} €`, c: "#00FF88" }
+        ].map(r => (
+          <div key={r.l} style={{ padding: "9px 11px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "3px" }}>
+            <div style={{ color: "rgba(255,255,255,0.28)", fontSize: "7.5px", letterSpacing: "1.5px", marginBottom: "4px" }}>{r.l}</div>
+            <div style={{ color: r.c, fontSize: "17px", fontFamily: "monospace", fontWeight: "700" }}>{r.v}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ padding: "9px 12px", background: isGood ? "rgba(0,255,136,0.04)" : isPos ? "rgba(255,200,0,0.04)" : "rgba(255,68,68,0.04)", border: `1px solid ${isGood ? "rgba(0,255,136,0.18)" : isPos ? "rgba(255,200,0,0.18)" : "rgba(255,68,68,0.18)"}`, borderRadius: "3px", marginBottom: "10px" }}>
+        <div style={{ color: isGood ? "#00FF88" : isPos ? "#FFC800" : "#FF4444", fontSize: "10px", fontFamily: "monospace", letterSpacing: "0.5px" }}>
+          {isGood ? "✅ PARI À VALEUR — EV positif ≥ 3%, mise justifiée" : isPos ? "⚠️ VALEUR MARGINALE — EV < 3%, reconsidère" : "❌ AUCUNE VALEUR — Pari à éviter absolument"}
+        </div>
+      </div>
+      <div style={{ padding: "9px 12px", background: "rgba(255,255,255,0.01)", border: "1px solid rgba(255,255,255,0.05)", borderRadius: "3px" }}>
+        <div style={{ color: "rgba(255,255,255,0.25)", fontSize: "7.5px", letterSpacing: "2px", marginBottom: "6px" }}>FORMULES</div>
+        <div style={{ color: "rgba(255,255,255,0.38)", fontSize: "9px", fontFamily: "monospace", lineHeight: "1.9" }}>
+          EV (%) = (Probabilité × Cote - 1) × 100{"\n"}
+          Kelly fractionnel = [Edge / (Cote-1)] × 25%{"\n"}
+          Edge = (Probabilité × Cote) - 1{"\n"}
+          Prob. implicite bookmaker = 1 / Cote × 100
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── BET JOURNAL ─────────────────────────────────────────────────────────────
+const BetJournal = ({ bets, setBets }) => {
+  const [form, setForm] = useState({ match: "", market: "", odds: "", stake: "", result: "pending" });
+  const [open, setOpen] = useState(false);
+
+  const add = () => {
+    if (!form.match || !form.odds || !form.stake) return;
+    setBets(p => [{ ...form, id: Date.now(), date: fmtDate(), odds: parseFloat(form.odds), stake: parseFloat(form.stake) }, ...p]);
+    setForm({ match: "", market: "", odds: "", stake: "", result: "pending" });
+    setOpen(false);
+  };
+  const upd = (id, result) => setBets(p => p.map(b => b.id === id ? { ...b, result } : b));
+  const del = (id) => setBets(p => p.filter(b => b.id !== id));
+
+  const won = bets.filter(b => b.result === "win");
+  const lost = bets.filter(b => b.result === "loss");
+  const settled = won.length + lost.length;
+  const staked = bets.filter(b => b.result !== "pending").reduce((s, b) => s + b.stake, 0);
+  const returns = won.reduce((s, b) => s + b.stake * b.odds, 0);
+  const profit = returns - staked;
+  const roi = staked > 0 ? ((profit / staked) * 100).toFixed(1) : "0.0";
+  const wr = settled > 0 ? ((won.length / settled) * 100).toFixed(0) : "0";
+
+  const F = ({ label, val, set, type = "text", ph }) => (
+    <div style={{ flex: 1 }}>
+      <div style={{ color: "rgba(255,200,0,0.4)", fontSize: "7.5px", letterSpacing: "2px", marginBottom: "3px" }}>{label}</div>
+      <input type={type} value={val} onChange={e => set(e.target.value)} placeholder={ph}
+        style={{ width: "100%", background: "rgba(255,200,0,0.03)", border: "1px solid rgba(255,200,0,0.13)", color: "#D8D8D8", fontSize: "11px", padding: "6px 9px", fontFamily: "monospace", borderRadius: "3px", outline: "none", boxSizing: "border-box" }} />
+    </div>
+  );
+
+  return (
+    <div style={{ padding: "16px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+        <div style={{ color: "rgba(255,200,0,0.45)", fontSize: "8.5px", letterSpacing: "3px" }}>◈ JOURNAL DES PARIS</div>
+        <button onClick={() => setOpen(!open)} style={{ background: open ? "rgba(255,200,0,0.12)" : "rgba(255,200,0,0.05)", border: "1px solid rgba(255,200,0,0.25)", color: "#FFC800", fontSize: "9px", padding: "5px 11px", borderRadius: "3px", cursor: "pointer", fontFamily: "monospace", letterSpacing: "1px" }}>
+          {open ? "ANNULER" : "+ AJOUTER"}
+        </button>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: "7px", marginBottom: "12px" }}>
+        {[
+          { l: "PARIS", v: bets.length, c: "#FFC800" },
+          { l: "WIN RATE", v: `${wr}%`, c: +wr >= 55 ? "#00FF88" : +wr >= 45 ? "#FFC800" : "#FF4444" },
+          { l: "PROFIT", v: `${profit >= 0 ? "+" : ""}${profit.toFixed(0)}€`, c: profit >= 0 ? "#00FF88" : "#FF4444" },
+          { l: "ROI", v: `${roi}%`, c: +roi >= 0 ? "#00FF88" : "#FF4444" }
+        ].map(s => (
+          <div key={s.l} style={{ padding: "8px 9px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.055)", borderRadius: "3px", textAlign: "center" }}>
+            <div style={{ color: "rgba(255,255,255,0.27)", fontSize: "7px", letterSpacing: "1px", marginBottom: "3px" }}>{s.l}</div>
+            <div style={{ color: s.c, fontSize: "14px", fontFamily: "monospace", fontWeight: "700" }}>{s.v}</div>
+          </div>
+        ))}
+      </div>
+
+      {open && (
+        <div style={{ marginBottom: "12px", padding: "12px", background: "rgba(255,200,0,0.025)", border: "1px solid rgba(255,200,0,0.12)", borderRadius: "4px", animation: "apxIn 0.2s ease-out" }}>
+          <div style={{ marginBottom: "7px" }}>
+            <div style={{ color: "rgba(255,200,0,0.4)", fontSize: "7.5px", letterSpacing: "2px", marginBottom: "3px" }}>MATCH</div>
+            <input value={form.match} onChange={e => setForm(p => ({ ...p, match: e.target.value }))} placeholder="PSG vs Real Madrid" style={{ width: "100%", background: "rgba(255,200,0,0.03)", border: "1px solid rgba(255,200,0,0.13)", color: "#D8D8D8", fontSize: "11px", padding: "6px 9px", fontFamily: "monospace", borderRadius: "3px", outline: "none", boxSizing: "border-box" }} />
+          </div>
+          <div style={{ marginBottom: "7px" }}>
+            <div style={{ color: "rgba(255,200,0,0.4)", fontSize: "7.5px", letterSpacing: "2px", marginBottom: "3px" }}>MARCHÉ</div>
+            <input value={form.market} onChange={e => setForm(p => ({ ...p, market: e.target.value }))} placeholder="Over 2.5 / BTTS / Handicap..." style={{ width: "100%", background: "rgba(255,200,0,0.03)", border: "1px solid rgba(255,200,0,0.13)", color: "#D8D8D8", fontSize: "11px", padding: "6px 9px", fontFamily: "monospace", borderRadius: "3px", outline: "none", boxSizing: "border-box" }} />
+          </div>
+          <div style={{ display: "flex", gap: "7px", marginBottom: "9px" }}>
+            <F label="COTE" val={form.odds} set={v => setForm(p => ({ ...p, odds: v }))} type="number" ph="2.10" />
+            <F label="MISE (€)" val={form.stake} set={v => setForm(p => ({ ...p, stake: v }))} type="number" ph="50" />
+          </div>
+          <button onClick={add} style={{ width: "100%", background: "linear-gradient(135deg,#FFC800,#FF9500)", border: "none", color: "#080808", fontSize: "10px", padding: "8px", borderRadius: "3px", cursor: "pointer", fontFamily: "monospace", fontWeight: "700", letterSpacing: "2px" }}>
+            ENREGISTRER
+          </button>
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: "7px" }}>
+        {bets.length === 0 && <div style={{ color: "rgba(255,255,255,0.18)", fontSize: "9px", textAlign: "center", padding: "28px", fontFamily: "monospace", letterSpacing: "2px" }}>AUCUN PARI ENREGISTRÉ</div>}
+        {bets.map(b => {
+          const gn = b.result === "win" ? `+${(b.stake * b.odds - b.stake).toFixed(0)}€` : b.result === "loss" ? `-${b.stake}€` : null;
+          const gc = b.result === "win" ? "#00FF88" : b.result === "loss" ? "#FF4444" : "#FFC800";
+          return (
+            <div key={b.id} style={{ padding: "9px 11px", background: "rgba(255,255,255,0.018)", border: `1px solid ${b.result === "win" ? "rgba(0,255,136,0.12)" : b.result === "loss" ? "rgba(255,68,68,0.12)" : "rgba(255,255,255,0.055)"}`, borderRadius: "3px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                <div>
+                  <div style={{ color: "#D0D0D0", fontSize: "11px", fontFamily: "monospace" }}>{b.match}</div>
+                  <div style={{ color: "rgba(255,255,255,0.35)", fontSize: "9.5px", fontFamily: "monospace", marginTop: "2px" }}>{b.market} · ×{b.odds} · {b.stake}€</div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ color: gc, fontSize: "12px", fontFamily: "monospace", fontWeight: "700" }}>{gn ?? "EN COURS"}</div>
+                  <div style={{ color: "rgba(255,255,255,0.2)", fontSize: "8px", fontFamily: "monospace" }}>{b.date}</div>
+                </div>
+              </div>
+              {b.result === "pending" && (
+                <div style={{ display: "flex", gap: "5px", marginTop: "7px" }}>
+                  {[["win","✓ GAGNÉ","#00FF88"],["loss","✗ PERDU","#FF4444"]].map(([v,l,c]) => (
+                    <button key={v} onClick={() => upd(b.id, v)} style={{ background: "transparent", border: `1px solid ${c}35`, color: `${c}70`, fontSize: "8.5px", padding: "3px 8px", borderRadius: "2px", cursor: "pointer", fontFamily: "monospace", letterSpacing: "1px" }}
+                      onMouseEnter={e => { e.currentTarget.style.background = `${c}18`; e.currentTarget.style.color = c; }}
+                      onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = `${c}70`; }}>{l}</button>
+                  ))}
+                  <button onClick={() => del(b.id)} style={{ marginLeft: "auto", background: "transparent", border: "1px solid rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.2)", fontSize: "8px", padding: "3px 7px", borderRadius: "2px", cursor: "pointer", fontFamily: "monospace" }}>DEL</button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+// ─── BANKROLL TRACKER ────────────────────────────────────────────────────────
+const BankrollTracker = ({ bets }) => {
+  const [init, setInit] = useState("1000");
+  const iv = parseFloat(init) || 1000;
+  const settled = [...bets].filter(b => b.result !== "pending").reverse();
+  const pts = [iv];
+  settled.forEach(b => { const last = pts[pts.length - 1]; pts.push(Math.max(last + (b.result === "win" ? b.stake * (b.odds - 1) : -b.stake), 0)); });
+  const cur = pts[pts.length - 1], profit = cur - iv, roi = ((profit / iv) * 100).toFixed(1);
+  const W = 480, H = 110, P = 18;
+  const mx = Math.max(...pts), mn = Math.min(...pts);
+  const xs = i => pts.length < 2 ? P : P + (i / (pts.length - 1)) * (W - P * 2);
+  const ys = v => P + (1 - (v - mn) / (mx - mn || 1)) * (H - P * 2);
+  const path = pts.map((v, i) => `${i === 0 ? "M" : "L"} ${xs(i)} ${ys(v)}`).join(" ");
+  const area = `${path} L ${xs(pts.length - 1)} ${H - P} L ${P} ${H - P} Z`;
+  const isUp = profit >= 0;
+
+  return (
+    <div style={{ padding: "16px" }}>
+      <div style={{ color: "rgba(255,200,0,0.45)", fontSize: "8.5px", letterSpacing: "3px", marginBottom: "14px" }}>◉ TRACKER DE BANKROLL</div>
+      <div style={{ display: "flex", gap: "8px", marginBottom: "12px", alignItems: "center" }}>
+        <span style={{ color: "rgba(255,200,0,0.45)", fontSize: "8px", letterSpacing: "1px", flexShrink: 0 }}>BANKROLL INITIALE :</span>
+        <div style={{ display: "flex", alignItems: "center", background: "rgba(255,200,0,0.03)", border: "1px solid rgba(255,200,0,0.14)", borderRadius: "3px", overflow: "hidden" }}>
+          <input type="number" value={init} onChange={e => setInit(e.target.value)} style={{ background: "transparent", border: "none", color: "#FFC800", fontSize: "13px", fontFamily: "monospace", padding: "5px 9px", outline: "none", width: "90px" }} />
+          <span style={{ color: "rgba(255,200,0,0.35)", fontSize: "10px", padding: "0 9px", fontFamily: "monospace" }}>€</span>
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: "7px", marginBottom: "12px" }}>
+        {[
+          { l: "BANKROLL ACTUELLE", v: `${cur.toFixed(0)}€`, c: "#FFC800" },
+          { l: "PROFIT / PERTE", v: `${profit >= 0 ? "+" : ""}${profit.toFixed(0)}€`, c: isUp ? "#00FF88" : "#FF4444" },
+          { l: "ROI TOTAL", v: `${roi}%`, c: +roi >= 0 ? "#00FF88" : "#FF4444" }
+        ].map(s => (
+          <div key={s.l} style={{ padding: "8px 10px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.055)", borderRadius: "3px", textAlign: "center" }}>
+            <div style={{ color: "rgba(255,255,255,0.27)", fontSize: "7px", letterSpacing: "1px", marginBottom: "3px" }}>{s.l}</div>
+            <div style={{ color: s.c, fontSize: "14px", fontFamily: "monospace", fontWeight: "700" }}>{s.v}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ background: "rgba(255,255,255,0.013)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "4px", padding: "11px", marginBottom: "11px" }}>
+        <div style={{ color: "rgba(255,255,255,0.25)", fontSize: "7.5px", letterSpacing: "2px", marginBottom: "7px" }}>COURBE DE PROGRESSION</div>
+        {pts.length < 2
+          ? <div style={{ color: "rgba(255,255,255,0.18)", fontSize: "9px", textAlign: "center", padding: "18px", fontFamily: "monospace" }}>Enregistre des paris pour voir la courbe</div>
+          : <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }}>
+              <defs>
+                <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={isUp ? "#00FF88" : "#FF4444"} stopOpacity="0.25" />
+                  <stop offset="100%" stopColor={isUp ? "#00FF88" : "#FF4444"} stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              {[0.25,0.5,0.75].map(t => <line key={t} x1={P} y1={P+t*(H-P*2)} x2={W-P} y2={P+t*(H-P*2)} stroke="rgba(255,255,255,0.04)" strokeWidth="1" />)}
+              <path d={area} fill="url(#bg)" />
+              <path d={path} fill="none" stroke={isUp ? "#00FF88" : "#FF4444"} strokeWidth="1.5" strokeLinejoin="round" />
+              {pts.map((v, i) => <circle key={i} cx={xs(i)} cy={ys(v)} r="2.5" fill={isUp ? "#00FF88" : "#FF4444"} opacity="0.7" />)}
+            </svg>
+        }
+      </div>
+      <div style={{ padding: "10px 12px", background: "rgba(255,200,0,0.025)", border: "1px solid rgba(255,200,0,0.09)", borderRadius: "3px" }}>
+        <div style={{ color: "rgba(255,200,0,0.45)", fontSize: "7.5px", letterSpacing: "2px", marginBottom: "7px" }}>RÈGLES DE MISE RECOMMANDÉES</div>
+        {[
+          ["Mise standard (3%)", (iv*0.03).toFixed(0)],
+          ["Mise haute confiance (5%)", (iv*0.05).toFixed(0)],
+          ["Mise risquée cote>3 (2%)", (iv*0.02).toFixed(0)],
+          ["Stop-loss session (15%)", (iv*0.15).toFixed(0)]
+        ].map(([l, v]) => (
+          <div key={l} style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px" }}>
+            <span style={{ color: "rgba(255,255,255,0.38)", fontSize: "9.5px", fontFamily: "monospace" }}>{l}</span>
+            <span style={{ color: "#FFC800", fontSize: "9.5px", fontFamily: "monospace" }}>{v} €</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ─── CHEAT SHEET ─────────────────────────────────────────────────────────────
+const CheatSheet = () => {
+  const sections = [
+    { t: "🎯 MARCHÉS À ANALYSER", c: "#FFC800", items: ["1X2 — résultat final","Double chance (1X / X2 / 12)","Handicap asiatique (-0.5, -1, -1.5, -2)","Over/Under 1.5 / 2.5 / 3.5 buts","BTTS — les deux équipes marquent","1er buteur / buteur à tout moment","Total corners Over/Under","Total cartons jaunes","Mi-temps / Final combiné","Draw No Bet (DNB)"] },
+    { t: "📐 FORMULES CLÉS", c: "#00FF88", items: ["EV = (Prob × Cote − 1) × 100","Kelly 25% = [Edge/(Cote−1)] × 0.25","Prob. implicite = 1/Cote × 100","Edge = (Prob réelle × Cote) − 1","ROI = (Gains − Mises) / Mises × 100","Seuil rentable : EV ≥ +3%","Cote fair value = 1 / Prob réelle"] },
+    { t: "⚠️ SIGNAUX D'OPPORTUNITÉ", c: "#FF9500", items: ["Cote chute > 10% en 24h = sharp money","xG >> buts réels sur 5 matchs = régression","Série +5 victoires sans logique = fin proche","Calendrier chargé = rotations = valeur adverse","Arbitre permissif + attaque agressive = cartons","Vent > 30km/h = Under 2.5 à envisager","Cote stable malgré info importante = sous-réaction","H2H favorable mais bookmaker sous-évalue"] },
+    { t: "🛡️ RÈGLES DE PROTECTION", c: "#7B68EE", items: ["Jamais de pari si EV < +3%","Max 5% bankroll par pari standard","Max 2% si cote > 3.00","Max 3 matchs en accumlateur","Stop-loss session : −15% bankroll","Ne jamais chasser ses pertes","Flat betting OU Kelly fractionnel (25%)","1 sport analysé à fond > 5 sports au hasard","Logger TOUS ses paris sans exception","Pause obligatoire après 3 pertes consécutives"] }
+  ];
+  return (
+    <div style={{ padding: "16px" }}>
+      <div style={{ color: "rgba(255,200,0,0.45)", fontSize: "8.5px", letterSpacing: "3px", marginBottom: "14px" }}>▦ AIDE-MÉMOIRE EXPERT</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: "9px" }}>
+        {sections.map(s => (
+          <div key={s.t} style={{ padding: "10px 12px", background: "rgba(255,255,255,0.018)", border: `1px solid ${s.c}18`, borderRadius: "4px" }}>
+            <div style={{ color: s.c, fontSize: "9.5px", fontFamily: "monospace", fontWeight: "700", letterSpacing: "1px", marginBottom: "7px" }}>{s.t}</div>
+            {s.items.map(item => (
+              <div key={item} style={{ display: "flex", gap: "7px", marginBottom: "3px" }}>
+                <span style={{ color: `${s.c}55`, fontSize: "8.5px", fontFamily: "monospace", flexShrink: 0, marginTop: "1px" }}>›</span>
+                <span style={{ color: "rgba(255,255,255,0.5)", fontSize: "10px", fontFamily: "monospace", lineHeight: "1.55" }}>{item}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ─── MAIN ────────────────────────────────────────────────────────────────────
+export default function ApexElite() {
+  const [tab, setTab] = useState("chat");
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [initialized, setInitialized] = useState(false);
+  const [bets, setBets] = useState([]);
+  const bottomRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, loading]);
+  useEffect(() => { if (!initialized) { setInitialized(true); boot(); } }, []);
+
+  const boot = async () => {
+    setLoading(true);
+    try {
+      const r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, system: SYSTEM_PROMPT, tools: [{ type: "web_search_20250305", name: "web_search" }], messages: [{ role: "user", content: "Présente-toi et liste rapidement ce que tu analyses." }] })
+      });
+      const d = await r.json();
+      const txt = d.content?.filter(b => b.type === "text").map(b => b.text).join("\n") || "Prêt.";
+      setMessages([{ role: "assistant", content: txt, time: fmtTime() }]);
+    } catch { setMessages([{ role: "assistant", content: "Erreur connexion. Vérifiez votre réseau.", time: fmtTime() }]); }
+    setLoading(false);
+  };
+
+  const send = async () => {
+    if (!input.trim() || loading) return;
+    const um = { role: "user", content: input.trim(), time: fmtTime() };
+    const nm = [...messages, um];
+    setMessages(nm); setInput(""); setLoading(true);
+    try {
+      const r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1500, system: SYSTEM_PROMPT, tools: [{ type: "web_search_20250305", name: "web_search" }], messages: nm.map(m => ({ role: m.role, content: m.content })) })
+      });
+      const d = await r.json();
+      const txt = d.content?.filter(b => b.type === "text").map(b => b.text).join("\n") || "...";
+      setMessages(p => [...p, { role: "assistant", content: txt, time: fmtTime() }]);
+    } catch { setMessages(p => [...p, { role: "assistant", content: "Erreur analyse. Réessayez.", time: fmtTime() }]); }
+    setLoading(false);
+  };
+
+  const TABS = [
+    { id: "chat", label: "ANALYSE", icon: "◎" },
+    { id: "kelly", label: "EV / KELLY", icon: "∑" },
+    { id: "journal", label: "JOURNAL", icon: "◈", badge: bets.length || null },
+    { id: "bankroll", label: "BANKROLL", icon: "◉" },
+    { id: "sheet", label: "GUIDE", icon: "▦" }
+  ];
+
+  const QP = ["Analyse PSG vs Real Madrid", "Value bets NBA aujourd'hui", "Explique le handicap asiatique", "Quels marchés sur Over/Under ?"];
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#080808", display: "flex", flexDirection: "column", fontFamily: "monospace", position: "relative", overflow: "hidden" }}>
+      <style>{`
+        @keyframes apxPulse{0%,100%{opacity:.2;transform:scale(.7)}50%{opacity:1;transform:scale(1)}}
+        @keyframes apxIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes apxGlow{0%,100%{box-shadow:0 0 8px rgba(255,200,0,.22)}50%{box-shadow:0 0 20px rgba(255,200,0,.5)}}
+        @keyframes apxScan{0%{top:-2%}100%{top:102%}}
+        ::-webkit-scrollbar{width:3px}::-webkit-scrollbar-track{background:#0C0C0C}::-webkit-scrollbar-thumb{background:#252525}
+        input,textarea{outline:none}textarea{resize:none}button{transition:all .18s}
+      `}</style>
+
+      {/* BG */}
+      <div style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none", backgroundImage: "linear-gradient(rgba(255,200,0,0.022) 1px,transparent 1px),linear-gradient(90deg,rgba(255,200,0,0.022) 1px,transparent 1px)", backgroundSize: "44px 44px" }} />
+      <div style={{ position: "fixed", left: 0, right: 0, height: "1px", background: "linear-gradient(90deg,transparent,rgba(255,200,0,0.05),transparent)", animation: "apxScan 9s linear infinite", zIndex: 0, pointerEvents: "none" }} />
+
+      {/* HEADER */}
+      <div style={{ position: "relative", zIndex: 20, borderBottom: "1px solid rgba(255,200,0,0.16)", background: "rgba(8,8,8,0.97)", backdropFilter: "blur(12px)", padding: "0 14px" }}>
+        <div style={{ maxWidth: "820px", margin: "0 auto", padding: "10px 0", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "11px" }}>
+            <div style={{ width: "36px", height: "36px", borderRadius: "3px", background: "linear-gradient(135deg,#FFC800,#FF7B00)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "16px", fontWeight: "900", color: "#080808", animation: "apxGlow 3s infinite", flexShrink: 0 }}>A</div>
+            <div>
+              <div style={{ color: "#FFC800", fontSize: "15px", fontWeight: "900", letterSpacing: "5px", lineHeight: 1 }}>APEX ELITE</div>
+              <div style={{ color: "rgba(255,200,0,0.38)", fontSize: "7px", letterSpacing: "3.5px", marginTop: "2px" }}>SPORTS BETTING INTELLIGENCE v2</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+              <div style={{ width: "5px", height: "5px", borderRadius: "50%", background: loading ? "#FFC800" : "#00FF88", boxShadow: `0 0 7px ${loading ? "#FFC800" : "#00FF88"}`, animation: loading ? "apxPulse 0.8s infinite" : "none" }} />
+              <span style={{ color: loading ? "#FFC800" : "#00FF88", fontSize: "7.5px", letterSpacing: "2px" }}>{loading ? "ANALYSE" : "EN LIGNE"}</span>
+            </div>
+            <div style={{ display: "flex", gap: "3px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+              {["xG","EV","KELLY","WEB","H2H","ARBITRE"].map(t => (
+                <span key={t} style={{ background: "rgba(255,200,0,0.07)", border: "1px solid rgba(255,200,0,0.2)", color: "rgba(255,200,0,0.7)", fontSize: "7px", padding: "1px 5px", borderRadius: "2px", letterSpacing: "0.5px" }}>{t}</span>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div style={{ maxWidth: "820px", margin: "0 auto", display: "flex", gap: "1px" }}>
+          {TABS.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)} style={{ background: tab === t.id ? "rgba(255,200,0,0.08)" : "transparent", border: "none", borderBottom: `2px solid ${tab === t.id ? "#FFC800" : "transparent"}`, color: tab === t.id ? "#FFC800" : "rgba(255,255,255,0.27)", fontSize: "8.5px", padding: "7px 11px", cursor: "pointer", fontFamily: "monospace", letterSpacing: "1.5px", display: "flex", alignItems: "center", gap: "4px", position: "relative" }}>
+              <span style={{ fontSize: "10px" }}>{t.icon}</span> {t.label}
+              {t.badge ? <span style={{ background: "#FFC800", color: "#080808", fontSize: "7px", borderRadius: "10px", padding: "0 4px", fontWeight: "700" }}>{t.badge}</span> : null}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* CONTENT */}
+      <div style={{ flex: 1, overflowY: "auto", position: "relative", zIndex: 10 }}>
+        <div style={{ maxWidth: "820px", margin: "0 auto" }}>
+          {tab === "chat" && (
+            <div style={{ padding: "14px" }}>
+              {messages.length === 0 && !loading && <div style={{ textAlign: "center", padding: "50px 20px", color: "rgba(255,200,0,0.13)", fontSize: "10px", letterSpacing: "4px" }}>INITIALISATION SYSTÈME...</div>}
+              {messages.map((m, i) => <MsgBubble key={i} msg={m} />)}
+              {loading && (
+                <div style={{ display: "flex", marginBottom: "12px" }}>
+                  <div style={{ width: "28px", height: "28px", borderRadius: "3px", background: "linear-gradient(135deg,#FFC800,#FF9500)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "12px", fontWeight: "900", color: "#080808", marginRight: "8px", flexShrink: 0 }}>A</div>
+                  <Spinner />
+                </div>
+              )}
+              <div ref={bottomRef} />
+            </div>
+          )}
+          {tab === "kelly" && <KellyCalc />}
+          {tab === "journal" && <BetJournal bets={bets} setBets={setBets} />}
+          {tab === "bankroll" && <BankrollTracker bets={bets} />}
+          {tab === "sheet" && <CheatSheet />}
+        </div>
+      </div>
+
+      {/* QUICK PROMPTS */}
+      {tab === "chat" && messages.length > 0 && messages.length < 4 && (
+        <div style={{ padding: "0 14px 7px", position: "relative", zIndex: 20 }}>
+          <div style={{ maxWidth: "820px", margin: "0 auto", display: "flex", gap: "5px", flexWrap: "wrap" }}>
+            {QP.map((p, i) => (
+              <button key={i} onClick={() => { setInput(p); inputRef.current?.focus(); }}
+                style={{ background: "rgba(255,200,0,0.035)", border: "1px solid rgba(255,200,0,0.15)", color: "rgba(255,200,0,0.55)", fontSize: "8.5px", padding: "4px 9px", borderRadius: "3px", cursor: "pointer", fontFamily: "monospace", letterSpacing: "0.5px" }}
+                onMouseEnter={e => { e.currentTarget.style.background = "rgba(255,200,0,0.09)"; e.currentTarget.style.color = "#FFC800"; }}
+                onMouseLeave={e => { e.currentTarget.style.background = "rgba(255,200,0,0.035)"; e.currentTarget.style.color = "rgba(255,200,0,0.55)"; }}>
+                {p}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* INPUT */}
+      {tab === "chat" && (
+        <div style={{ borderTop: "1px solid rgba(255,200,0,0.13)", background: "rgba(8,8,8,0.98)", backdropFilter: "blur(10px)", padding: "11px 14px", position: "relative", zIndex: 20 }}>
+          <div style={{ maxWidth: "820px", margin: "0 auto", display: "flex", gap: "8px", alignItems: "flex-end" }}>
+            <div style={{ flex: 1, position: "relative", border: "1px solid rgba(255,200,0,0.18)", borderRadius: "3px", background: "rgba(255,200,0,0.02)" }}>
+              <span style={{ position: "absolute", left: "9px", top: "9px", color: "rgba(255,200,0,0.3)", fontSize: "9px", pointerEvents: "none" }}>›</span>
+              <textarea ref={inputRef} value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="Match, sport, cote, stratégie, marché..." rows={2}
+                style={{ width: "100%", background: "transparent", border: "none", color: "#D0D0D0", fontSize: "12px", padding: "9px 9px 9px 20px", fontFamily: "monospace", lineHeight: "1.5", boxSizing: "border-box" }} />
+            </div>
+            <button onClick={send} disabled={loading || !input.trim()} style={{ width: "40px", height: "40px", borderRadius: "3px", border: "none", background: loading || !input.trim() ? "rgba(255,200,0,0.08)" : "linear-gradient(135deg,#FFC800,#FF9500)", color: loading || !input.trim() ? "rgba(255,200,0,0.2)" : "#080808", cursor: loading || !input.trim() ? "not-allowed" : "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              {loading ? "⏳" : "▶"}
+            </button>
+          </div>
+          <div style={{ maxWidth: "820px", margin: "4px auto 0", color: "rgba(255,255,255,0.13)", fontSize: "7.5px", letterSpacing: "1px" }}>
+            ENTRÉE pour envoyer · 20 facteurs · xG · EV · Kelly · Web · Paris responsables
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
